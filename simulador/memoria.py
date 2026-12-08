@@ -149,3 +149,22 @@ class Memoria:
     def memoria_libre_total(self) -> int:
         """Suma de todos los huecos libres (sirve para mostrar fragmentación externa)."""
         return sum(p.tamano for p in self.particiones if p.proceso_id is None)
+
+    def hueco_mas_grande(self) -> int:
+        """Tamaño del hueco libre más grande (0 si no hay ninguno)."""
+        return max((p.tamano for p in self.particiones if p.proceso_id is None), default=0)
+
+    def no_entran_por_fragmentacion(self, en_espera) -> list:
+        """Procesos en espera para los que HAY espacio libre en total (suma de huecos >= su tamaño)
+        pero NO en un solo hueco: entrarían si se compactara la memoria."""
+        mayor, libre = self.hueco_mas_grande(), self.memoria_libre_total()
+        return [p for p in en_espera if mayor < p.tamano <= libre]
+
+    def fragmentacion_externa(self, en_espera) -> int:
+        """Fragmentación externa de MVT: hay espacio libre pero partido en huecos. Se da cuando algún
+        proceso que espera no entra en ningún hueco aunque la suma de los huecos le alcanzaría (sin
+        compactación se queda esperando); se mide como la suma de los huecos libres (K).
+        Si nadie espera, todos entran, o directamente no alcanza la memoria libre total, es 0."""
+        if self.no_entran_por_fragmentacion(en_espera):
+            return self.memoria_libre_total()
+        return 0

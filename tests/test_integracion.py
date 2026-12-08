@@ -88,5 +88,41 @@ class TestIntegracion(unittest.TestCase):
         self.assertEqual([x.proceso_id for x in sim.gantt.tramos()], [None, 1])
 
 
+
+class TestFragmentacionExterna(unittest.TestCase):
+    """P1 y P3 terminan rápido y dejan dos huecos de 100K separados por P2: P5 (150K) llega en t=2
+    y no entra aunque hay 200K libres -> fragmentación externa de 200K hasta que termina P2 (t=11)."""
+
+    def lote(self):
+        return [crear(1, 100, 0, 1), crear(2, 150, 0, 9), crear(3, 100, 0, 1), crear(4, 100, 0, 9),
+                crear(5, 150, 2, 1)]
+
+    def test_se_mide_en_cada_instante(self):
+        sim, _ = correr(self.lote())
+        frag = dict(sim.historial_frag)
+        self.assertEqual(frag[1], 0)
+        for t in range(2, 11):
+            self.assertEqual(frag[t], 200, f't={t}')
+        self.assertEqual(frag[11], 0)   # P2 liberó y se fusionó un hueco de 250K: P5 entra
+
+    def test_la_instantanea_dice_quien_no_entra(self):
+        _, instantes = correr(self.lote())
+        inst = next(i for i in instantes if i.t == 2)
+        self.assertEqual(inst.frag_externa, 200)
+        self.assertEqual(inst.hueco_mayor, 100)
+        self.assertEqual([p['id'] for p in inst.no_entran], [5])
+
+    def test_resumen_en_las_estadisticas(self):
+        from simulador.estadisticas import calcular_estadisticas
+        procesos = self.lote()
+        sim, _ = correr(procesos)
+        est = calcular_estadisticas(procesos, sim.t, sim.historial_frag)
+        self.assertEqual((est.frag_externa_instantes, est.frag_externa_max, est.frag_externa_t_max), (9, 200, 2))
+
+    def test_el_ejemplo_no_tiene(self):
+        sim, _ = correr(ejemplo())
+        self.assertTrue(all(k == 0 for _, k in sim.historial_frag))
+
+
 if __name__ == '__main__':
     unittest.main()

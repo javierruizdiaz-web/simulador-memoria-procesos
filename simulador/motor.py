@@ -30,6 +30,10 @@ class Instantanea:
     terminados: list[int]
     particiones: list[dict]          # memoria.tabla_particiones(...)
     eventos: Eventos
+    # fragmentación externa en el instante (ver Memoria.fragmentacion_externa)
+    frag_externa: int = 0            # K libres que no se pueden usar (0 = no hay)
+    hueco_mayor: int = 0             # el hueco libre más grande (K)
+    no_entran: list[dict] = field(default_factory=list)   # en espera: alcanza la suma libre, pero ningún hueco
 
 
 class Simulador:
@@ -39,6 +43,7 @@ class Simulador:
         self.gantt = Gantt()
         self.t = 0
         self.terminados_en_este_instante: list[int] = []   # se reportan en el ciclo siguiente
+        self.historial_frag: list[tuple[int, int]] = []     # (t, fragmentación externa) de cada instante
 
     @property
     def finalizada(self) -> bool:
@@ -77,6 +82,7 @@ class Simulador:
         eventos = Eventos(arribos=arribos, terminados=terminados,
                           desalojado=plan.desalojado.id if plan.desalojado else None)
         inst = self.instantanea(eventos)
+        self.historial_frag.append((self.t, inst.frag_externa))
 
         # 5 y 6: ejecutar una unidad de tiempo
         en_cpu = plan.en_ejecucion
@@ -102,6 +108,11 @@ class Simulador:
             return [resumen(p) for p in sorted((p for p in self.procesos if p.estado == estado), key=ordenar)]
 
         en_cpu = next((p for p in self.procesos if p.estado == Estado.EJECUCION), None)
+        # esperan memoria: los Listo/Suspendidos y los Nuevos que ya llegaron (esperando cupo)
+        en_espera = sorted((p for p in self.procesos
+                            if p.estado == Estado.LISTO_SUSPENDIDO
+                            or (p.estado == Estado.NUEVO and p.arribo <= self.t)),
+                           key=lambda p: (p.arribo, p.id))
         return Instantanea(
             t=self.t,
             cpu={'id': en_cpu.id, 'restante': en_cpu.restante} if en_cpu else None,
@@ -111,4 +122,7 @@ class Simulador:
             terminados=[p.id for p in self.procesos if p.estado == Estado.TERMINADO],
             particiones=self.memoria.tabla_particiones({p.id: p for p in self.procesos}),
             eventos=eventos,
+            frag_externa=self.memoria.fragmentacion_externa(en_espera),
+            hueco_mayor=self.memoria.hueco_mas_grande(),
+            no_entran=[resumen(p) for p in self.memoria.no_entran_por_fragmentacion(en_espera)],
         )
