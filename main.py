@@ -31,8 +31,9 @@ def main() -> int:
 
     # Estado final (el último proceso terminó en sim.t) + Gantt + informe
     print(render_instante(sim.instantanea(Eventos(terminados=sim.terminados_en_este_instante))))
+    input('Presione Enter para ver las estadísticas...')
     print(sim.gantt.a_texto())
-    print(render_informe(calcular_estadisticas(procesos, sim.t)))
+    print(render_informe(calcular_estadisticas(procesos, sim.t, sim.historial_frag)))
     input('Presione Enter para salir...')   # que la ventana del .exe no se cierre sola
     return 0
 

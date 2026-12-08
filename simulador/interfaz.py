@@ -133,6 +133,7 @@ class App:
         self.sim = None
         self.inst = None
         self.estadisticas = None
+        self.vista = 'simulacion'   # 'simulacion' -> al terminar 'final' (estado del último proceso) -> 'informe'
         self.nombre_carga = ''
 
         ejemplo = carpeta_app() / 'datos' / 'procesos-ejemplo.csv'
@@ -159,6 +160,7 @@ class App:
         self.sim = Simulador(procesos)
         self.estadisticas = None
         self.inst = None
+        self.vista = 'simulacion'
         self.siguiente()
 
     def reiniciar(self):
@@ -168,8 +170,14 @@ class App:
             self.iniciar(self.procesos, self.nombre_carga)
 
     def siguiente(self):
-        """Avanza hasta el próximo evento (arribo o terminación) y se frena, como pide la consigna."""
-        if self.sim is None or self.estadisticas is not None:
+        """Avanza hasta el próximo evento (arribo o terminación) y se frena, como pide la consigna.
+        Al terminar muestra primero el estado final (la terminación del último proceso) y, con otro
+        Enter, las estadísticas (informe final)."""
+        if self.sim is None:
+            return
+        if self.estadisticas is not None:
+            if self.vista == 'final':
+                self.ver_informe()
             return
         while not self.sim.finalizada:
             inst, hay_evento = self.sim.paso()
@@ -178,7 +186,16 @@ class App:
                 break
         else:
             self.inst = self.sim.instantanea(Eventos(terminados=self.sim.terminados_en_este_instante))
-            self.estadisticas = calcular_estadisticas(self.procesos, self.sim.t)
+            self.estadisticas = calcular_estadisticas(self.procesos, self.sim.t, self.sim.historial_frag)
+            self.vista = 'final'
+        self.dibujar()
+
+    def ver_informe(self):
+        self.vista = 'informe'
+        self.dibujar()
+
+    def ver_estado_final(self):
+        self.vista = 'final'
         self.dibujar()
 
     def carga_manual(self):
@@ -244,7 +261,7 @@ class App:
         self.dibujar_memoria(32, 266, 32 + izq_ancho, H - 250)
 
         # colas o informe
-        if self.estadisticas:
+        if self.vista == 'informe':
             self.dibujar_informe(x_der, 110, W - 32, H - 250)
         else:
             self.dibujar_colas(x_der, 110, W - 32, H - 250)
@@ -256,7 +273,9 @@ class App:
         c, inst = self.lienzo, self.inst
         c.tarjeta(x1, y1, x2, y2, 'memoria · particiones', LILA)
         libre = sum(p['tamano'] for p in inst.particiones if p['proceso_id'] is None)
-        c.create_text(x2 - 18, y1 + 20, text=f'libre {libre}K', anchor='e', fill=TENUE, font=MONO_CHICO)
+        # fragmentación externa: hay espacio libre en total, pero partido en huecos donde no entra quien espera
+        c.create_text(x2 - 18, y1 + 20, text=f'frag. externa {inst.frag_externa}K  ·  libre {libre}K', anchor='e',
+                      fill=NARANJA if inst.frag_externa else TENUE, font=MONO_CHICO)
 
         # barra de memoria 0..550K
         bx1, bx2, by = x1 + 20, x2 - 20, y1 + 44
@@ -292,13 +311,16 @@ class App:
             ocupada = p['proceso_id'] is not None
             filas.append((p['id'], p['inicio'], f"{p['tamano']}K", f"P{p['proceso_id']}" if ocupada else 'libre',
                           p['frag_interna'] if ocupada else '-', color_de(p['proceso_id']) if ocupada else TENUE))
+        # si hay muchas particiones se achica el alto de fila (hasta 17 px) para que entren todas
+        alto_fila = max(17, min(24, (y2 - 14 - (ty + 30)) / max(len(filas) - 1, 1)))
         for i, (*valores, col) in enumerate(filas):
-            y = ty + 30 + i * 24
+            y = ty + 30 + i * alto_fila
             if y > y2 - 14:
                 break
             for (_, dx), v in zip(columnas, valores):
                 c.create_text(x1 + 24 + dx, y, text=str(v), anchor='w',
                               fill=col if dx == 250 else TEXTO, font=MONO)
+
 
     def dibujar_colas(self, x1, y1, x2, y2):
         c, inst = self.lienzo, self.inst
@@ -309,10 +331,17 @@ class App:
             ('NUEVOS', 'llegaron, esperan cupo (máx. 5)', inst.nuevos, LILA),
         ]
         alto = (y2 - y1 - 120) / 3
+        no_entran = {p['id'] for p in inst.no_entran}
         for i, (nombre, ayuda, lista, col) in enumerate(filas):
             y = y1 + 46 + i * alto
             c.create_text(x1 + 24, y, text=nombre, anchor='w', fill=col, font=SUBTITULO)
-            c.create_text(x2 - 24, y, text=ayuda, anchor='e', fill=TENUE, font=MONO_CHICO)
+            fragmentados = [p for p in lista if p['id'] in no_entran]
+            if fragmentados:
+                # hay memoria libre suficiente en total, pero ningún hueco le alcanza
+                ids = ', '.join(f"P{p['id']} ({p['tamano']}K)" for p in fragmentados)
+                ayuda = f'frag. externa: {ids} no entra · hueco mayor {inst.hueco_mayor}K'
+            c.create_text(x2 - 24, y, text=ayuda, anchor='e', fill=NARANJA if fragmentados else TENUE,
+                          font=MONO_CHICO)
             x = x1 + 24
             if not lista:
                 c.create_text(x, y + 34, text='— vacía —', anchor='w', fill=TENUE, font=MONO)
@@ -354,15 +383,22 @@ class App:
 
         # tarjetitas con los promedios
         y = y2 - 110
-        ancho = (x2 - x1 - 40 - 2 * 16) / 3
-        datos = [('RETORNO PROMEDIO', f'{est.promedio_tr:.2f}', NEON),
-                 ('ESPERA PROMEDIO', f'{est.promedio_te:.2f}', LILA),
-                 ('RENDIMIENTO', f'{est.rendimiento:.2f}', NARANJA)]
-        for i, (nombre, valor, col) in enumerate(datos):
-            bx = x1 + 20 + i * (ancho + 16)
+        ancho = (x2 - x1 - 40 - 3 * 12) / 4
+        if est.frag_externa_instantes:
+            detalle_frag = f'{est.frag_externa_instantes} inst. · t = {est.frag_externa_t_max}'
+        else:
+            detalle_frag = 'no hubo'
+        datos = [('RETORNO PROMEDIO', f'{est.promedio_tr:.2f}', NEON, ''),
+                 ('ESPERA PROMEDIO', f'{est.promedio_te:.2f}', LILA, ''),
+                 ('RENDIMIENTO', f'{est.rendimiento:.2f}', NARANJA, ''),
+                 ('FRAG. EXT. MÁX', f'{est.frag_externa_max}K', ROJO, detalle_frag)]
+        for i, (nombre, valor, col, detalle) in enumerate(datos):
+            bx = x1 + 20 + i * (ancho + 12)
             c.rect_redondeado(bx, y, bx + ancho, y + 88, fill=mezclar(col, TARJETA, 0.9), outline=mezclar(col, BORDE, 0.4))
-            c.create_text(bx + 16, y + 20, text=nombre, anchor='w', fill=TENUE, font=MONO_CHICO)
-            c.texto_neon(bx + 16, y + 34, valor, col, ('Segoe UI', 22, 'bold'))
+            c.create_text(bx + 14, y + 20, text=nombre, anchor='w', fill=TENUE, font=MONO_CHICO)
+            c.texto_neon(bx + 14, y + 34, valor, col, ('Segoe UI', 22, 'bold'))
+            if detalle:
+                c.create_text(bx + ancho - 10, y + 76, text=detalle, anchor='e', fill=TENUE, font=MONO_CHICO)
         c.create_text(x2 - 24, y - 14, text='TR y TE desde el ingreso a Listos · rendimiento = terminados / tiempo total',
                       anchor='e', fill=TENUE, font=MONO_CHICO)
 
@@ -398,9 +434,15 @@ class App:
         x += c.boton(x, y, 'Abrir CSV', self.abrir, LILA) + 14
         x += c.boton(x, y, 'Carga manual', self.carga_manual, LILA) + 14
         x += c.boton(x, y, 'Reiniciar', self.reiniciar, NARANJA, habilitado=self.sim is not None) + 14
-        activo = self.sim is not None and self.estadisticas is None
-        c.boton(W - 32 - 260, y, 'Siguiente evento  ▶', self.siguiente, NEON, habilitado=activo, ancho=260)
-        c.create_text(W - 32 - 280, y + 19, text='Enter', anchor='e', fill=TENUE, font=MONO_CHICO)
+        if self.vista == 'final':
+            c.boton(W - 32 - 260, y, 'Ver estadísticas  ▶', self.ver_informe, VERDE, ancho=260)
+            c.create_text(W - 32 - 280, y + 19, text='Enter', anchor='e', fill=TENUE, font=MONO_CHICO)
+        elif self.vista == 'informe':
+            c.boton(W - 32 - 260, y, '◀  Ver estado final', self.ver_estado_final, VERDE, ancho=260)
+        else:
+            activo = self.sim is not None and self.estadisticas is None
+            c.boton(W - 32 - 260, y, 'Siguiente evento  ▶', self.siguiente, NEON, habilitado=activo, ancho=260)
+            c.create_text(W - 32 - 280, y + 19, text='Enter', anchor='e', fill=TENUE, font=MONO_CHICO)
 
 
 class DialogoCarga:

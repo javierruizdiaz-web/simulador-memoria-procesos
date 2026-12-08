@@ -85,5 +85,35 @@ class TestMemoria(unittest.TestCase):
         self.assertTrue(all(isinstance(f['id'], int) for f in tabla))
 
 
+
+class TestFragmentacionExterna(unittest.TestCase):
+    def memoria_con_dos_huecos(self):
+        """Huecos libres de 100K en 100-200 y 350-450 (no contiguos): 200K libres en total."""
+        m = Memoria()
+        procesos = [crear(1, 100, 0, 1), crear(2, 150, 0, 1), crear(3, 100, 0, 1), crear(4, 100, 0, 1)]
+        for p in procesos:
+            m.asignar(p)
+        m.liberar(procesos[0])
+        m.liberar(procesos[2])
+        return m
+
+    def test_hay_si_el_que_espera_no_entra_en_ningun_hueco(self):
+        m = self.memoria_con_dos_huecos()
+        self.assertEqual(m.hueco_mas_grande(), 100)
+        self.assertEqual(m.fragmentacion_externa([crear(5, 150, 2, 1)]), 200)
+
+    def test_no_hay_si_el_que_espera_entra(self):
+        m = self.memoria_con_dos_huecos()
+        self.assertEqual(m.fragmentacion_externa([crear(5, 80, 2, 1)]), 0)
+
+    def test_no_hay_si_no_alcanza_ni_sumando_los_huecos(self):
+        # 300K > 200K libres: es falta de memoria, no fragmentación (compactar no ayudaría)
+        m = self.memoria_con_dos_huecos()
+        self.assertEqual(m.fragmentacion_externa([crear(5, 300, 2, 1)]), 0)
+
+    def test_no_hay_si_nadie_espera(self):
+        self.assertEqual(self.memoria_con_dos_huecos().fragmentacion_externa([]), 0)
+
+
 if __name__ == '__main__':
     unittest.main()

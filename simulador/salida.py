@@ -59,6 +59,16 @@ def render_instante(inst: Instantanea) -> str:
         )
     lineas.append('')
 
+    # Fragmentación externa: hay memoria libre pero partida en huecos donde no entra quien espera
+    if inst.frag_externa:
+        huecos = sum(1 for p in inst.particiones if p['proceso_id'] is None)
+        no_entran = ', '.join(f"P{p['id']}({p['tamano']}K)" for p in inst.no_entran)
+        lineas.append(f'Frag. externa: {inst.frag_externa}K libres en {huecos} hueco(s), el mayor de '
+                      f'{inst.hueco_mayor}K → no entran: {no_entran}')
+    else:
+        lineas.append('Frag. externa: 0K')
+    lineas.append('')
+
     # Colas
     lineas.append(f'Listos: {_cola(inst.listos)}')
     lineas.append(f'Listos/Susp.: {_cola(inst.suspendidos)}')
@@ -87,5 +97,10 @@ def render_informe(est: Estadisticas) -> str:
     lineas.append(f'Promedio TR: {est.promedio_tr:.2f}')
     lineas.append(f'Promedio TE: {est.promedio_te:.2f}')
     lineas.append(f'Rendimiento: {est.rendimiento:.2f} procesos por unidad de tiempo')
+    if est.frag_externa_instantes:
+        lineas.append(f'Fragmentación externa: hubo en {est.frag_externa_instantes} instante(s); '
+                      f'máximo {est.frag_externa_max}K (t = {est.frag_externa_t_max})')
+    else:
+        lineas.append('Fragmentación externa: no hubo')
 
     return '\n'.join(lineas)
